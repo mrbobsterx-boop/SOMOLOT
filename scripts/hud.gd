@@ -98,7 +98,7 @@ func setup(f) -> void:
 	top.alignment = BoxContainer.ALIGNMENT_CENTER
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(top)
-	wave_label = UI.label("", 24, UI.ACCENT)
+	wave_label = UI.label("", 20, UI.ACCENT)
 	wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	top.add_child(wave_label)
 	coins_label = UI.label("", 18)
@@ -114,7 +114,7 @@ func setup(f) -> void:
 	msg_label.add_theme_constant_override("outline_size", 6)
 	root.add_child(msg_label)
 
-	var help = UI.label("W/S газ · стрелки — нос/крен · A/D руль · Пробел — пушка · F — ракеты · R — перезарядка · C — камера · M — карта · Esc — пауза", 13, Color(1, 1, 1, 0.6))
+	var help = UI.label("Мышь — прицел · ЛКМ пушка · ПКМ ракеты · W/S газ · A/D поворот · R перезарядка · M карта · Esc пауза", 12, Color(1, 1, 1, 0.6))
 	help.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	help.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	help.offset_top = -30
@@ -188,6 +188,8 @@ func _process(delta: float) -> void:
 		extra = "\nРЕМОНТ И ЗАРЯДКА..."
 	if p.out_of_bounds:
 		extra = "\nВНЕ ЗОНЫ! Вернись назад"
+	elif p.low_alt_warning:
+		extra = "\nНИЗКО! Набери высоту"
 	flight_text.text = "Скорость %d км/ч   Высота %d м%s" % [p.speed * 3.6, p.global_position.y, extra]
 
 	for slot in weapon_labels:
@@ -205,7 +207,7 @@ func _process(delta: float) -> void:
 			l.add_theme_color_override("font_color", Color("e05a4f") if empty else UI.TEXT)
 			b.value = float(w["mag"]) / float(w["cfg"]["mag"])
 
-	wave_label.text = flight.wave_text()
+	wave_label.text = flight.status_text()
 	coins_label.text = "Монеты за вылет: %d   Сбито: %d" % [flight.earned, flight.kills]
 
 	if msg_t > 0.0:
@@ -223,8 +225,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("map"):
 		big_map = not big_map
 		_layout_map()
-	elif event.is_action_pressed("camera"):
-		flight.cam_mode = (flight.cam_mode + 1) % 2
 
 
 func message(text: String, duration: float = 2.0) -> void:
@@ -242,12 +242,14 @@ func toggle_pause() -> void:
 	var paused = not get_tree().paused
 	get_tree().paused = paused
 	pause_panel.visible = paused
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if paused else Input.MOUSE_MODE_CAPTURED
 
 
 func show_result(title: String, text: String) -> void:
 	result_title.text = title
 	result_text.text = text
 	result_panel.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _quit_to_hangar() -> void:
@@ -274,15 +276,18 @@ class Overlay extends Control:
 		var font = ThemeDB.fallback_font
 		var rect = Rect2(Vector2.ZERO, size)
 		if p.alive:
-			var aim = p.global_position + p.forward() * 250.0
-			if not cam.is_position_behind(aim):
-				var s = cam.unproject_position(aim)
-				var c = Color(1, 1, 1, 0.85)
-				draw_arc(s, 14, 0, TAU, 28, c, 2.0)
-				draw_line(s + Vector2(-28, 0), s + Vector2(-10, 0), c, 2.0)
-				draw_line(s + Vector2(10, 0), s + Vector2(28, 0), c, 2.0)
-				draw_line(s + Vector2(0, 10), s + Vector2(0, 22), c, 2.0)
-				draw_circle(s, 2, c)
+			# Прицел — куда смотрит мышь
+			var s = cam.unproject_position(flight.aim_point)
+			var c = Color(1, 1, 1, 0.9)
+			draw_arc(s, 16, 0, TAU, 28, c, 2.0)
+			draw_line(s + Vector2(-30, 0), s + Vector2(-12, 0), c, 2.0)
+			draw_line(s + Vector2(12, 0), s + Vector2(30, 0), c, 2.0)
+			draw_line(s + Vector2(0, 12), s + Vector2(0, 26), c, 2.0)
+			draw_circle(s, 2, c)
+			# Куда сейчас смотрит нос самолёта
+			var nose = p.global_position + p.forward() * 800.0
+			if not cam.is_position_behind(nose):
+				draw_arc(cam.unproject_position(nose), 7, 0, TAU, 16, Color(0.6, 1.0, 0.7, 0.8), 2.0)
 		var gun_speed = 420.0
 		if p.weapons.has("gun"):
 			gun_speed = p.weapons["gun"]["cfg"]["speed"]
@@ -305,6 +310,11 @@ class Overlay extends Control:
 				draw_colored_polygon(PackedVector2Array([edge + v * 16, edge + perp * 9, edge - perp * 9]), red)
 				continue
 			var r = clamp(3000.0 / max(dist, 1.0), 12.0, 46.0)
+			if e == flight.locked:
+				var yc = Color(1.0, 0.85, 0.2)
+				var rr = r + 6.0 + 4.0 * sin(Time.get_ticks_msec() * 0.012)
+				draw_rect(Rect2(s2 - Vector2(rr, rr), Vector2(rr, rr) * 2), yc, false, 3.0)
+				draw_string(font, s2 + Vector2(-rr, -rr - 14), "ЗАХВАТ", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, yc)
 			draw_rect(Rect2(s2 - Vector2(r, r), Vector2(r, r) * 2), red, false, 2.0)
 			var hpw = r * 2.0
 			draw_rect(Rect2(s2 + Vector2(-r, -r - 9), Vector2(hpw, 4)), Color(0, 0, 0, 0.6))
@@ -316,6 +326,17 @@ class Overlay extends Control:
 				if not cam.is_position_behind(lead):
 					var ls = cam.unproject_position(lead)
 					draw_arc(ls, 6, 0, TAU, 16, Color(1, 0.85, 0.3, 0.9), 2.0)
+		# Союзники — синие метки
+		for a in flight.allies:
+			if not is_instance_valid(a) or not a.alive:
+				continue
+			if cam.is_position_behind(a.global_position):
+				continue
+			var as2 = cam.unproject_position(a.global_position)
+			if rect.has_point(as2):
+				var blue = Color(0.4, 0.7, 1.0, 0.9)
+				draw_circle(as2, 4, blue)
+				draw_string(font, as2 + Vector2(-26, -10), "Союзник", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, blue)
 		# Метка базы (кольцо ремонта)
 		var base = flight.repair_center
 		if not cam.is_position_behind(base):
@@ -367,6 +388,12 @@ class MiniMap extends Control:
 			if ep.distance_to(c) > R - 4:
 				ep = c + (ep - c).normalized() * (R - 4)
 			draw_circle(ep, 4, Color(1, 0.3, 0.25))
+		for a in flight.allies:
+			if not is_instance_valid(a) or not a.alive:
+				continue
+			var apos = _to_map(Vector2(a.global_position.x, a.global_position.z), center, rot, k, c)
+			if apos.distance_to(c) < R - 4:
+				draw_circle(apos, 3.5, Color(0.4, 0.7, 1.0))
 		# Игрок
 		var pp = _to_map(Vector2(p.global_position.x, p.global_position.z), center, rot, k, c)
 		var dir = Vector2(0, -1)

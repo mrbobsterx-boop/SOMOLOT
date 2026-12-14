@@ -1,11 +1,13 @@
 extends Node3D
-## Самолёт игрока: аркадная физика полёта, батарея, оружие с магазинами
-## и перезарядкой, автоматическая турель.
+## Самолёт игрока. Управление мышью: самолёт сам поворачивает туда,
+## куда смотрит прицел (как в «мышином» режиме авиа-игр).
+## Батарея, оружие с магазинами и перезарядкой, автоматическая турель.
 
 var world
 var stats: Dictionary
 var model: Node3D
 var info: Dictionary
+var team = "player"
 
 var speed = 75.0
 var throttle = 0.75
@@ -18,11 +20,11 @@ var alive = true
 var hit_radius = 4.0
 var in_repair = false
 var out_of_bounds = false
+var low_alt_warning = false
 
 ## slot -> {cfg, mag, reserve, max_reserve, reloading, reload_t, cooldown}
 var weapons = {}
 var muzzle_i = 0
-var rocket_side = 0
 
 
 func setup(w, s: Dictionary) -> void:
@@ -68,46 +70,50 @@ func _process(delta: float) -> void:
 
 
 func _fly(delta: float) -> void:
-	var pitch = Input.get_axis("pitch_down", "pitch_up")
-	if Save.data["invert_pitch"]:
-		pitch = -pitch
-	var roll = Input.get_axis("roll_left", "roll_right")
-	var yaw = Input.get_axis("yaw_left", "yaw_right")
 	throttle = clamp(throttle + Input.get_axis("throttle_down", "throttle_up") * 0.6 * delta, 0.0, 1.0)
 
-	var turn: float = stats["turn"]
-	var authority = clamp(speed / 65.0, 0.25, 1.2)
-	rotate_object_local(Vector3.RIGHT, pitch * 1.2 * turn * authority * delta)
-	rotate_object_local(Vector3.FORWARD, roll * 2.6 * turn * authority * delta)
-	rotate_object_local(Vector3.UP, -yaw * 0.6 * turn * authority * delta)
-	# Креном самолёт поворачивает (как настоящий), а без ручки — сам выравнивается
-	var bank = global_basis.x.y
-	rotate(Vector3.UP, bank * 0.9 * turn * authority * delta)
-	if abs(roll) < 0.1 and global_basis.y.y > 0.0:
-		rotate_object_local(Vector3.FORWARD, bank * 1.4 * delta)
-	transform.basis = transform.basis.orthonormalized()
+	# Куда хотим лететь — туда, где прицел
+	var desired: Vector3 = (world.aim_point - global_position).normalized()
+	# Помощник: у самой воды не даём нырнуть
+	low_alt_warning = global_position.y < 35.0
+	if global_position.y < 30.0 and desired.y < 0.15:
+		desired.y = 0.15 + (30.0 - global_position.y) / 30.0
+		desired = desired.normalized()
+	desired.y = clamp(desired.y, -0.92, 0.92)
+	desired = desired.normalized()
 
 	var fwd = forward()
+	var authority = clamp(speed / 60.0, 0.35, 1.25)
+	var rate = 1.5 * stats["turn"] * authority
+	var cur_q = global_basis.get_rotation_quaternion()
+	var target_q = Basis.looking_at(desired, Vector3.UP).get_rotation_quaternion()
+	var ang = cur_q.angle_to(target_q)
+	if ang > 0.0001:
+		global_basis = Basis(cur_q.slerp(target_q, min(1.0, rate * delta / ang)))
+	var new_fwd = forward()
+	# Красивый крен в поворотах (только визуально)
+	var turn_amount = fwd.cross(new_fwd).y / max(delta, 0.001)
+	var body: Node3D = info["body"]
+	body.rotation.z = lerp(body.rotation.z, clamp(turn_amount * 1.3, -1.25, 1.25), 4.0 * delta)
+
 	var powered = battery > 0.0
 	if powered:
 		var target = stats["speed"] * (0.3 + 0.7 * throttle)
-		var rate = 14.0 * stats["accel"] if speed < target else 6.0
-		speed = move_toward(speed, target, rate * delta)
-		battery = max(0.0, battery - throttle * stats["drain"] * 0.55 * delta)
+		var acc = 14.0 * stats["accel"] if speed < target else 6.0
+		speed = move_toward(speed, target, acc * delta)
+		battery = max(0.0, battery - throttle * stats["drain"] * 0.5 * delta)
 		if battery <= 0.0:
 			world.hud.message("Батарея разряжена! Планируй к базе", 3.0)
 	else:
 		speed = move_toward(speed, 0.0, 3.0 * delta)
 	# Пикирование разгоняет, набор высоты тормозит
-	speed = clamp(speed - fwd.y * 22.0 * delta, 0.0, stats["speed"] * 1.6)
+	speed = clamp(speed - new_fwd.y * 20.0 * delta, 0.0, stats["speed"] * 1.6)
 
-	var stall = 38.0 / stats["lift"]
+	var stall = 34.0 / stats["lift"]
 	var sink = 0.0
 	if speed < stall:
-		var k = (stall - speed) / stall
-		sink = k * 30.0
-		rotate(global_basis.x, -k * 0.8 * delta)
-	velocity = fwd * speed + Vector3.DOWN * sink
+		sink = (stall - speed) / stall * 30.0
+	velocity = new_fwd * speed + Vector3.DOWN * sink
 	global_position += velocity * delta
 
 	var prop_rate = (10.0 + throttle * 45.0) if powered else speed * 0.15
@@ -125,14 +131,13 @@ func _check_world(delta: float) -> void:
 		take_damage(6.0 * delta)
 	if global_position.y > world.CEILING:
 		global_position.y = world.CEILING
-		rotate(global_basis.x, -0.6 * delta)
 	in_repair = world.in_repair_zone(global_position)
 	if in_repair:
-		hp = min(max_hp, hp + max_hp * 0.08 * delta)
-		battery = min(max_battery, battery + max_battery * 0.12 * delta)
+		hp = min(max_hp, hp + max_hp * 0.1 * delta)
+		battery = min(max_battery, battery + max_battery * 0.15 * delta)
 		for slot in weapons:
 			var w = weapons[slot]
-			w["reserve"] = min(w["max_reserve"], w["reserve"] + max(1.0, w["max_reserve"] * 0.1 * delta))
+			w["reserve"] = min(w["max_reserve"], w["reserve"] + max(1.0, w["max_reserve"] * 0.12 * delta))
 
 
 # --- Оружие ---------------------------------------------------------------
@@ -151,7 +156,6 @@ func _update_weapons(delta: float) -> void:
 				w["reloading"] = false
 		elif w["mag"] <= 0 and w["reserve"] > 0:
 			start_reload(slot)
-	# Видимые ракеты под крыльями
 	if weapons.has("rockets"):
 		var shown = int(weapons["rockets"]["mag"])
 		for i in info["rockets"].size():
@@ -183,6 +187,16 @@ func _can_fire(slot: String) -> bool:
 	return true
 
 
+## Точка, куда летят пули: упреждение по захваченной цели или центр прицела.
+func gun_aim_point(bullet_speed: float) -> Vector3:
+	var t = world.locked
+	if t != null and is_instance_valid(t) and t.alive:
+		var dist = t.global_position.distance_to(global_position)
+		var time = dist / bullet_speed
+		return t.global_position + (t.velocity - velocity) * time
+	return world.aim_point_near
+
+
 func fire_gun() -> void:
 	if not _can_fire("gun"):
 		return
@@ -194,11 +208,12 @@ func fire_gun() -> void:
 	var m: Vector3 = muzzles[muzzle_i % muzzles.size()]
 	muzzle_i += 1
 	var pos = model.global_transform * m
-	# Пули сходятся в точке в 250 м впереди
-	var aim_point = global_position + forward() * 250.0
-	var dir = (aim_point - pos).normalized()
+	var dir = (gun_aim_point(cfg["speed"]) - pos).normalized()
+	# Пушка может «довернуть» пули до 35° от носа — так легче попадать
+	if dir.angle_to(forward()) > 0.6:
+		dir = forward()
 	dir = _spread(dir, cfg["spread"])
-	world.spawn_bullet(pos, dir * cfg["speed"] + velocity, cfg["dmg"], "player", cfg["big"])
+	world.spawn_bullet(pos, dir * cfg["speed"] + velocity, cfg["dmg"], team, cfg["big"])
 
 
 func fire_rocket() -> void:
@@ -209,16 +224,19 @@ func fire_rocket() -> void:
 	w["cooldown"] = 1.0 / cfg["rate"]
 	w["mag"] -= 1
 	var idx = int(w["mag"])
-	var pos = global_position + global_basis.y * -1.0
+	var pos = global_position - global_basis.y
 	if idx < info["rockets"].size():
 		pos = info["rockets"][idx].global_position
-	var target = null
-	if cfg["homing"] > 0.0:
-		target = world.find_target(global_position, forward(), 0.8, 1400.0)
-	world.spawn_rocket(pos, forward() * (speed + 20.0), cfg, "player", target)
+	var target = world.locked
+	if target == null:
+		target = world.find_target(global_position, forward(), 0.85, 1400.0)
+	var dir = (world.aim_point - pos).normalized()
+	if dir.angle_to(forward()) > 0.6:
+		dir = forward()
+	world.spawn_rocket(pos, dir * (speed + 20.0), cfg, team, target)
 
 
-func _auto_turret(delta: float) -> void:
+func _auto_turret(_delta: float) -> void:
 	if not weapons.has("turret") or info["turret"] == null:
 		return
 	var w = weapons["turret"]
@@ -250,7 +268,7 @@ func _auto_turret(delta: float) -> void:
 		w["cooldown"] = 1.0 / cfg["rate"]
 		w["mag"] -= 1
 		var dir = _spread((aim - pos).normalized(), cfg["spread"])
-		world.spawn_bullet(pos + dir * 1.6, dir * cfg["speed"] + velocity, cfg["dmg"], "player", false)
+		world.spawn_bullet(pos + dir * 1.6, dir * cfg["speed"] + velocity, cfg["dmg"], team, false)
 
 
 func _spread(dir: Vector3, amount: float) -> Vector3:
@@ -258,7 +276,7 @@ func _spread(dir: Vector3, amount: float) -> Vector3:
 	return (dir + r).normalized()
 
 
-func take_damage(d: float) -> void:
+func take_damage(d: float, _from_team: String = "") -> void:
 	if not alive:
 		return
 	hp -= d

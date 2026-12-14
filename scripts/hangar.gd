@@ -237,12 +237,15 @@ func _build_ui() -> void:
 	stats_box = VBoxContainer.new()
 	stats_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rv.add_child(stats_box)
-	var inv = CheckBox.new()
-	inv.text = "Инверсия высоты"
-	inv.button_pressed = Save.data["invert_pitch"]
-	inv.toggled.connect(_on_invert)
-	rv.add_child(inv)
-	rv.add_child(UI.label("Управление: W/S — газ, стрелки — нос и крен,\nA/D — руль, Пробел/ЛКМ — пушка,\nF/ПКМ — ракеты, R — перезарядка,\nC — камера, M — карта, Esc — пауза.", 13, UI.MUTED))
+	rv.add_child(UI.label("Чувствительность мыши", 15))
+	var sens = HSlider.new()
+	sens.min_value = 0.3
+	sens.max_value = 2.5
+	sens.step = 0.1
+	sens.value = float(Save.data.get("mouse_sens", 1.0))
+	sens.value_changed.connect(_on_sens)
+	rv.add_child(sens)
+	rv.add_child(UI.label("Мышь — прицел, самолёт летит за ним.\nЛКМ — пушка, ПКМ — ракеты (самонаведение).\nW/S — газ, A/D — поворот, R — перезарядка.\nКолесо — камера, M — карта, Esc — пауза.", 13, UI.MUTED))
 	rv.add_child(UI.big_button("ВЫЛЕТ!", _on_launch))
 	var reset = UI.button("Сбросить прогресс", _on_reset, 13)
 	rv.add_child(reset)
@@ -474,7 +477,7 @@ func _fill_map() -> void:
 			b.add_theme_stylebox_override("normal", UI.flat(Color("d9822b"), 8, 8, Color.WHITE))
 		map_area.add_child(b)
 	var zz = Save.zone()
-	zone_info.text = "%s — сложность %d\n%s\nВолн: %d · Награда x%.1f" % [zz["name"], zz["diff"], zz["desc"], zz["waves"].size(), zz["reward"]]
+	zone_info.text = "%s — сложность %d\n%s\nВрагов в небе: до %d · Союзников: %d · Награда x%.1f" % [zz["name"], zz["diff"], zz["desc"], zz["max_enemies"], zz["allies"], zz["reward"]]
 
 
 func _on_zone(id: String) -> void:
@@ -487,8 +490,8 @@ func _on_launch() -> void:
 	launch_requested.emit()
 
 
-func _on_invert(on: bool) -> void:
-	Save.data["invert_pitch"] = on
+func _on_sens(v: float) -> void:
+	Save.data["mouse_sens"] = v
 	Save.save_game()
 
 

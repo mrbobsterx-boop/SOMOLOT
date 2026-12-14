@@ -49,10 +49,10 @@ var PARTS = {
 	]},
 	"rockets": {"title": "Ракеты", "items": [
 		{"id": "r_none", "name": "Нет", "price": 0, "desc": "Без ракет.", "weapon": null},
-		{"id": "r_pod", "name": "Блок НУР x4", "price": 500, "desc": "Неуправляемые ракеты, большой урон.", "stats": {"mass": 0.08},
-			"weapon": {"kind": "rocket", "dmg": 55.0, "rate": 3.0, "mag": 4, "reserve": 12, "reload": 3.5, "speed": 170.0, "homing": 0.0}},
-		{"id": "r_homing", "name": "Самонаводящиеся x2", "price": 1600, "desc": "Сами летят в ближайшего врага впереди.", "stats": {"mass": 0.1},
-			"weapon": {"kind": "rocket", "dmg": 70.0, "rate": 1.5, "mag": 2, "reserve": 8, "reload": 4.5, "speed": 160.0, "homing": 2.6}},
+		{"id": "r_pod", "name": "Блок НУР x4", "price": 500, "desc": "4 ракеты, сами летят в цель под прицелом.", "stats": {"mass": 0.08},
+			"weapon": {"kind": "rocket", "dmg": 55.0, "rate": 3.0, "mag": 4, "reserve": 12, "reload": 3.5, "speed": 170.0, "homing": 1.6}},
+		{"id": "r_homing", "name": "Самонаводящиеся x2", "price": 1600, "desc": "Точные ракеты с сильным наведением и уроном.", "stats": {"mass": 0.1},
+			"weapon": {"kind": "rocket", "dmg": 70.0, "rate": 1.5, "mag": 2, "reserve": 8, "reload": 4.5, "speed": 180.0, "homing": 3.2}},
 	]},
 	"turret": {"title": "Турель", "items": [
 		{"id": "t_none", "name": "Нет", "price": 0, "desc": "Задняя полусфера без защиты.", "weapon": null},
@@ -81,28 +81,32 @@ var UPGRADES = [
 	{"id": "u_ailerons", "name": "Элероны", "desc": "+6% манёвренности за уровень", "base": 240, "per": {"turn": 0.06}},
 ]
 
-## Зоны на карте мира. waves — список волн, каждая волна — пары [тип врага, количество].
+## Зоны на карте мира. Враги появляются случайно (spawn — вес каждого типа),
+## max_enemies — сколько врагов одновременно, allies — сколько союзников,
+## goal — сколько сбить, чтобы открыть следующую зону.
 var ZONES = [
-	{"id": "z_coast", "name": "Тихая бухта", "diff": 1, "desc": "Пара дронов-разведчиков. Для разминки.", "reward": 1.0,
+	{"id": "z_coast", "name": "Тихая бухта", "diff": 1, "desc": "Дроны и редкие истребители. Для разминки.", "reward": 1.0,
 		"islands": 7, "seed": 11, "storm": false, "unlock": "", "pos": Vector2(0.2, 0.66),
-		"waves": [[["drone", 3]], [["drone", 3], ["fighter", 1]], [["fighter", 3]]]},
-	{"id": "z_arch", "name": "Архипелаг", "diff": 2, "desc": "Много островов и истребители.", "reward": 1.4,
+		"max_enemies": 4, "allies": 2, "goal": 8, "spawn": {"drone": 6, "fighter": 4}},
+	{"id": "z_arch", "name": "Архипелаг", "diff": 2, "desc": "Много островов, истребители и штурмовики.", "reward": 1.5,
 		"islands": 20, "seed": 23, "storm": false, "unlock": "z_coast", "pos": Vector2(0.5, 0.36),
-		"waves": [[["fighter", 3]], [["drone", 3], ["fighter", 2]], [["fighter", 3], ["gunship", 1]], [["fighter", 4], ["gunship", 1]]]},
-	{"id": "z_storm", "name": "Штормовой океан", "diff": 3, "desc": "Тяжёлые штурмовики с турелями и вражеские асы.", "reward": 2.0,
+		"max_enemies": 6, "allies": 3, "goal": 12, "spawn": {"drone": 2, "fighter": 6, "gunship": 2}},
+	{"id": "z_storm", "name": "Штормовой океан", "diff": 3, "desc": "Тяжёлые штурмовики с турелями и вражеские асы.", "reward": 2.2,
 		"islands": 6, "seed": 37, "storm": true, "unlock": "z_arch", "pos": Vector2(0.8, 0.6),
-		"waves": [[["fighter", 4]], [["gunship", 2], ["fighter", 2]], [["gunship", 3], ["drone", 4]], [["ace", 1], ["fighter", 3]], [["ace", 2], ["gunship", 2]]]},
+		"max_enemies": 8, "allies": 4, "goal": 0, "spawn": {"fighter": 4, "gunship": 3, "ace": 3}},
 ]
 
 var ENEMIES = {
-	"drone": {"name": "Дрон", "hp": 40.0, "speed": 70.0, "turn": 1.1, "dmg": 3.0, "rate": 4.0, "range": 260.0, "reward": 40, "color": Color("9a9a9a"), "turret": false,
+	"drone": {"name": "Дрон", "hp": 40.0, "speed": 70.0, "turn": 1.1, "dmg": 3.0, "rate": 4.0, "range": 260.0, "reward": 100, "color": Color("9a9a9a"), "turret": false,
 		"build": {"fuselage": "fus_scout", "wings": "w_straight", "prop": "p_2", "gun": "g_mg", "rockets": "r_none", "turret": "t_none"}},
-	"fighter": {"name": "Истребитель", "hp": 80.0, "speed": 88.0, "turn": 1.4, "dmg": 4.0, "rate": 7.0, "range": 320.0, "reward": 80, "color": Color("b3261e"), "turret": false,
+	"fighter": {"name": "Истребитель", "hp": 80.0, "speed": 88.0, "turn": 1.4, "dmg": 4.0, "rate": 7.0, "range": 320.0, "reward": 200, "color": Color("b3261e"), "turret": false,
 		"build": {"fuselage": "fus_fighter", "wings": "w_swept", "prop": "p_3", "gun": "g_mg", "rockets": "r_none", "turret": "t_none"}},
-	"gunship": {"name": "Штурмовик", "hp": 220.0, "speed": 66.0, "turn": 0.8, "dmg": 5.0, "rate": 6.0, "range": 340.0, "reward": 160, "color": Color("4a4e57"), "turret": true,
+	"gunship": {"name": "Штурмовик", "hp": 220.0, "speed": 66.0, "turn": 0.8, "dmg": 5.0, "rate": 6.0, "range": 340.0, "reward": 400, "color": Color("4a4e57"), "turret": true,
 		"build": {"fuselage": "fus_heavy", "wings": "w_wide", "prop": "p_twin", "gun": "g_cannon", "rockets": "r_pod", "turret": "t_dorsal"}},
-	"ace": {"name": "Вражеский ас", "hp": 160.0, "speed": 100.0, "turn": 1.8, "dmg": 6.0, "rate": 9.0, "range": 360.0, "reward": 300, "color": Color("1d1d1d"), "turret": false,
+	"ace": {"name": "Вражеский ас", "hp": 160.0, "speed": 100.0, "turn": 1.8, "dmg": 6.0, "rate": 9.0, "range": 360.0, "reward": 750, "color": Color("1d1d1d"), "turret": false,
 		"build": {"fuselage": "fus_fighter", "wings": "w_delta", "prop": "p_4", "gun": "g_twin", "rockets": "r_none", "turret": "t_none"}},
+	"ally": {"name": "Союзник", "hp": 120.0, "speed": 90.0, "turn": 1.4, "dmg": 5.0, "rate": 7.0, "range": 330.0, "reward": 0, "color": Color("2f6fd6"), "turret": false,
+		"build": {"fuselage": "fus_fighter", "wings": "w_swept", "prop": "p_3", "gun": "g_mg", "rockets": "r_none", "turret": "t_none"}},
 }
 
 
@@ -138,21 +142,16 @@ func upgrade_price(u: Dictionary, lvl: int) -> int:
 # --- Управление -------------------------------------------------------------
 
 func _setup_input() -> void:
+	# Клавиатура: только WASD и R (+ Esc пауза, M карта). Наведение — мышью.
 	var keys = {
 		"throttle_up": [KEY_W],
 		"throttle_down": [KEY_S],
-		"pitch_up": [KEY_UP],
-		"pitch_down": [KEY_DOWN],
-		"roll_left": [KEY_LEFT, KEY_Q],
-		"roll_right": [KEY_RIGHT, KEY_E],
-		"yaw_left": [KEY_A],
-		"yaw_right": [KEY_D],
-		"fire_gun": [KEY_SPACE],
-		"fire_rocket": [KEY_F],
+		"turn_left": [KEY_A],
+		"turn_right": [KEY_D],
 		"reload": [KEY_R],
-		"camera": [KEY_C],
-		"map": [KEY_M],
-		"pause": [KEY_ESCAPE, KEY_P],
+		"map": [KEY_M, KEY_TAB],
+		"pause": [KEY_ESCAPE],
+		"fullscreen": [KEY_F11],
 	}
 	for action in keys:
 		if not InputMap.has_action(action):
@@ -161,22 +160,25 @@ func _setup_input() -> void:
 			var ev = InputEventKey.new()
 			ev.physical_keycode = k
 			InputMap.action_add_event(action, ev)
+	for a in ["fire_gun", "fire_rocket", "look_left", "look_right", "look_up", "look_down"]:
+		if not InputMap.has_action(a):
+			InputMap.add_action(a, 0.2)
 	_add_mouse("fire_gun", MOUSE_BUTTON_LEFT)
 	_add_mouse("fire_rocket", MOUSE_BUTTON_RIGHT)
-	# Геймпад
-	_add_axis("pitch_up", JOY_AXIS_LEFT_Y, -1.0)
-	_add_axis("pitch_down", JOY_AXIS_LEFT_Y, 1.0)
-	_add_axis("roll_left", JOY_AXIS_LEFT_X, -1.0)
-	_add_axis("roll_right", JOY_AXIS_LEFT_X, 1.0)
-	_add_axis("yaw_left", JOY_AXIS_RIGHT_X, -1.0)
-	_add_axis("yaw_right", JOY_AXIS_RIGHT_X, 1.0)
-	_add_axis("throttle_up", JOY_AXIS_TRIGGER_RIGHT, 1.0)
-	_add_axis("throttle_down", JOY_AXIS_TRIGGER_LEFT, 1.0)
-	_add_joy("fire_gun", JOY_BUTTON_RIGHT_SHOULDER)
-	_add_joy("fire_gun", JOY_BUTTON_A)
-	_add_joy("fire_rocket", JOY_BUTTON_LEFT_SHOULDER)
+	# Геймпад / Steam Deck: правый стик — прицел, левый — газ и поворот,
+	# R2 — пушка, L2 — ракеты, X — перезарядка
+	_add_axis("look_left", JOY_AXIS_RIGHT_X, -1.0)
+	_add_axis("look_right", JOY_AXIS_RIGHT_X, 1.0)
+	_add_axis("look_up", JOY_AXIS_RIGHT_Y, -1.0)
+	_add_axis("look_down", JOY_AXIS_RIGHT_Y, 1.0)
+	_add_axis("throttle_up", JOY_AXIS_LEFT_Y, -1.0)
+	_add_axis("throttle_down", JOY_AXIS_LEFT_Y, 1.0)
+	_add_axis("turn_left", JOY_AXIS_LEFT_X, -1.0)
+	_add_axis("turn_right", JOY_AXIS_LEFT_X, 1.0)
+	_add_axis("fire_gun", JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	_add_axis("fire_rocket", JOY_AXIS_TRIGGER_LEFT, 1.0)
 	_add_joy("reload", JOY_BUTTON_X)
-	_add_joy("camera", JOY_BUTTON_Y)
+	_add_joy("map", JOY_BUTTON_BACK)
 	_add_joy("pause", JOY_BUTTON_START)
 
 

@@ -20,6 +20,15 @@ var stats: Dictionary
 var player
 var cam: Camera3D
 var cam_mode = 0
+var cam_yaw = 0.0
+var cam_pitch = 0.04
+var cam_dist = 18.0
+## Куда смотрит прицел (далеко и близко) и захваченная цель
+var aim_point = Vector3.ZERO
+var aim_point_near = Vector3.ZERO
+var locked = null
+var lock_t = 0.0
+var goal_done = false
 var hud
 var water: MeshInstance3D
 var enemies = []
@@ -28,8 +37,9 @@ var base_pos = Vector3.ZERO
 var repair_center = Vector3(0, 75, 0)
 var repair_ring: MeshInstance3D
 
-var wave = 0
-var wave_timer = 4.0
+var allies = []
+var spawn_t = 2.0
+var ally_t = 8.0
 var earned = 0
 var kills = 0
 var done = false
@@ -56,7 +66,7 @@ func _ready() -> void:
 	player = PlayerScript.new()
 	add_child(player)
 	player.process_priority = -10
-	player.position = Vector3(0, 70, 240)
+	player.position = Vector3(0, 110, 240)
 	player.setup(self, stats)
 
 	cam = Camera3D.new()
@@ -70,8 +80,17 @@ func _ready() -> void:
 	hud = HudScript.new()
 	add_child(hud)
 	hud.setup(self)
-	hud.message("Зона: %s. Готовься — враги на подлёте!" % zone["name"], 3.5)
+	hud.message("Зона: %s. Наводи мышкой на врага и стреляй!" % zone["name"], 4.0)
 	process_priority = 10
+	aim_point = player.global_position + Vector3.FORWARD * 800.0
+	aim_point_near = player.global_position + Vector3.FORWARD * 400.0
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	for i in int(zone["allies"]):
+		_spawn_ally(true)
+
+
+func _exit_tree() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _make_shared_resources() -> void:
@@ -279,6 +298,15 @@ func in_repair_zone(p: Vector3) -> bool:
 	return p.distance_to(repair_center) < REPAIR_RADIUS
 
 
+## Список целей для команды: союзники и игрок бьют врагов, враги — игрока и союзников.
+func targets_for(team: String) -> Array:
+	if team == "enemy":
+		var list = allies.duplicate()
+		list.append(player)
+		return list
+	return enemies
+
+
 func find_target(from: Vector3, dir: Vector3, min_dot: float, max_dist: float):
 	var best = null
 	var best_score = -1.0
@@ -388,88 +416,158 @@ func spark(pos: Vector3, _by_player: bool) -> void:
 
 # --- Игровой цикл ---------------------------------------------------------------
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var sens = 0.0025 * float(Save.data.get("mouse_sens", 1.0))
+		cam_yaw -= event.relative.x * sens
+		cam_pitch = clamp(cam_pitch - event.relative.y * sens, -1.35, 1.35)
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam_dist = max(10.0, cam_dist - 2.0)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam_dist = min(45.0, cam_dist + 2.0)
+		elif Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not get_tree().paused and not done:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
 func _process(delta: float) -> void:
+	# Прицел: правый стик геймпада и A/D тоже крутят камеру
+	var look = Vector2(Input.get_axis("look_left", "look_right"), Input.get_axis("look_up", "look_down"))
+	var turn = Input.get_axis("turn_left", "turn_right")
+	cam_yaw -= (look.x * 2.2 + turn * 1.1) * delta
+	cam_pitch = clamp(cam_pitch - look.y * 1.6 * delta, -1.35, 1.35)
 	_update_camera(delta)
+	_update_lock(delta)
 	water.global_position = Vector3(snapped(player.global_position.x, 46.0), 0, snapped(player.global_position.z, 46.0))
 	repair_ring.rotation.y += delta * 0.3
 	if done:
 		return
-	if enemies.is_empty():
-		wave_timer -= delta
-		if wave_timer <= 0.0:
-			if wave < zone["waves"].size():
-				_spawn_wave(zone["waves"][wave])
-				wave += 1
-				hud.message("Волна %d из %d!" % [wave, zone["waves"].size()], 2.5)
-			else:
-				_victory()
+	# Враги появляются случайно, пока их меньше лимита зоны
+	spawn_t -= delta
+	if spawn_t <= 0.0 and enemies.size() < int(zone["max_enemies"]):
+		_spawn_enemy()
+		spawn_t = randf_range(2.0, 6.0) if enemies.size() > 1 else 1.0
+	ally_t -= delta
+	if ally_t <= 0.0:
+		ally_t = 12.0
+		if allies.size() < int(zone["allies"]):
+			_spawn_ally(false)
 
 
-func wave_text() -> String:
-	if done:
-		return ""
-	if enemies.is_empty():
-		if wave >= zone["waves"].size():
-			return "Все волны отбиты!"
-		return "Следующая волна через %d..." % ceil(max(0.0, wave_timer))
-	return "Волна %d/%d · врагов: %d" % [wave, zone["waves"].size(), enemies.size()]
+func status_text() -> String:
+	var goal = int(zone["goal"])
+	var t = "Врагов в небе: %d · Союзников: %d" % [enemies.size(), allies.size()]
+	if goal > 0 and not goal_done:
+		t += "\nСбей %d из %d, чтобы открыть новую зону" % [min(kills, goal), goal]
+	return t
 
 
-func _spawn_wave(groups: Array) -> void:
-	for g in groups:
-		for i in int(g[1]):
-			var ang = randf() * TAU
-			var dist = randf_range(900.0, 1300.0)
-			var pos = player.global_position + Vector3(cos(ang) * dist, 0, sin(ang) * dist)
-			var flat = Vector2(pos.x, pos.z)
-			if flat.length() > MAP_RADIUS * 0.85:
-				flat = flat.normalized() * MAP_RADIUS * 0.85
-				pos = Vector3(flat.x, 0, flat.y)
-			pos.y = clamp(player.global_position.y + randf_range(-40.0, 140.0), 160.0, 420.0)
-			var e = EnemyScript.new()
-			add_child(e)
-			e.process_priority = -5
-			e.setup(self, g[0], pos, diff_mult)
-			enemies.append(e)
+func _pick_enemy_type() -> String:
+	var weights: Dictionary = zone["spawn"]
+	var total = 0.0
+	for k in weights:
+		total += weights[k]
+	var r = randf() * total
+	for k in weights:
+		r -= weights[k]
+		if r <= 0.0:
+			return k
+	return weights.keys()[0]
 
 
-func on_enemy_killed(e, by_player: bool) -> void:
-	enemies.erase(e)
-	if done:
+func _spawn_enemy() -> void:
+	var ang = randf() * TAU
+	var dist = randf_range(900.0, 1400.0)
+	var pos = player.global_position + Vector3(cos(ang) * dist, 0, sin(ang) * dist)
+	var flat = Vector2(pos.x, pos.z)
+	if flat.length() > MAP_RADIUS * 0.85:
+		flat = flat.normalized() * MAP_RADIUS * 0.85
+		pos = Vector3(flat.x, 0, flat.y)
+	pos.y = clamp(player.global_position.y + randf_range(-40.0, 140.0), 160.0, 420.0)
+	var e = EnemyScript.new()
+	add_child(e)
+	e.process_priority = -5
+	e.setup(self, _pick_enemy_type(), pos, diff_mult, "enemy")
+	enemies.append(e)
+
+
+func _spawn_ally(at_start: bool) -> void:
+	var ang = randf() * TAU
+	var pos = base_pos + Vector3(cos(ang) * 250.0, randf_range(140.0, 220.0), sin(ang) * 250.0)
+	if at_start:
+		pos = player.global_position + Vector3(randf_range(-80, 80), randf_range(20, 60), randf_range(40, 120))
+	var a = EnemyScript.new()
+	add_child(a)
+	a.process_priority = -5
+	a.setup(self, "ally", pos, 1.0, "ally")
+	allies.append(a)
+
+
+func on_bot_killed(bot, by_team: String) -> void:
+	if bot.team == "ally":
+		allies.erase(bot)
+		if not done:
+			hud.message("Союзник сбит!", 1.5)
+		return
+	enemies.erase(bot)
+	if locked == bot:
+		locked = null
+	if done or by_team != "player":
 		return
 	kills += 1
-	var reward = int(e.cfg["reward"] * float(zone["reward"]))
+	var reward = int(bot.cfg["reward"] * float(zone["reward"]))
 	earned += reward
-	hud.message("%s сбит! +%d монет" % [e.cfg["name"], reward] if by_player else "%s разбился! +%d" % [e.cfg["name"], reward], 1.6)
-	if enemies.is_empty():
-		wave_timer = 5.0
+	hud.message("%s сбит! +%d монет" % [bot.cfg["name"], reward], 1.6)
+	var goal = int(zone["goal"])
+	if goal > 0 and kills >= goal and not goal_done:
+		goal_done = true
+		var bonus = int(500 * float(zone["reward"]))
+		earned += bonus
+		for z in GameData.ZONES:
+			if z["unlock"] == zone["id"] and not Save.data["zones"].has(z["id"]):
+				Save.data["zones"][z["id"]] = true
+				Save.save_game()
+				hud.message("Открыта новая зона: %s! Бонус +%d" % [z["name"], bonus], 4.0)
+
+
+## Захват цели: враг ближе всего к центру прицела.
+func _update_lock(delta: float) -> void:
+	var cam_fwd = -cam.global_basis.z
+	var best = null
+	var best_ang = 0.1
+	if locked != null and is_instance_valid(locked) and locked.alive:
+		var la = cam_fwd.angle_to(locked.global_position - cam.global_position)
+		if la < 0.16 and locked.global_position.distance_to(player.global_position) < 1600.0:
+			best = locked
+			best_ang = la * 0.6
+	for e in enemies:
+		if not is_instance_valid(e) or not e.alive:
+			continue
+		var d = e.global_position.distance_to(player.global_position)
+		if d > 1500.0:
+			continue
+		var a = cam_fwd.angle_to(e.global_position - cam.global_position)
+		if a < best_ang:
+			best_ang = a
+			best = e
+	if best != locked:
+		lock_t = 0.0
+	locked = best
+	if locked != null:
+		lock_t += delta
 
 
 func on_player_dead() -> void:
 	if done:
 		return
 	done = true
-	var got = earned / 2
+	var got = int(earned * 0.75)
 	Save.add_coins(got)
 	Save.data["kills"] = int(Save.data.get("kills", 0)) + kills
 	Save.save_game()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	await get_tree().create_timer(2.0).timeout
-	hud.show_result("САМОЛЁТ СБИТ", "Сбито врагов: %d\nЗаработано: %d, спасено половина: %d монет.\nПрокачай самолёт в ангаре и попробуй снова!" % [kills, earned, got])
-
-
-func _victory() -> void:
-	done = true
-	var bonus = int(150 * float(zone["reward"]))
-	Save.add_coins(earned + bonus)
-	Save.data["kills"] = int(Save.data.get("kills", 0)) + kills
-	Save.data["wins"] = int(Save.data.get("wins", 0)) + 1
-	var unlocked_text = ""
-	for z in GameData.ZONES:
-		if z["unlock"] == zone["id"] and not Save.data["zones"].has(z["id"]):
-			Save.data["zones"][z["id"]] = true
-			unlocked_text = "\nОткрыта новая зона: %s!" % z["name"]
-	Save.save_game()
-	hud.show_result("ПОБЕДА!", "Сбито врагов: %d\nМонеты: %d + бонус за зону %d%s" % [kills, earned, bonus, unlocked_text])
+	hud.show_result("САМОЛЁТ СБИТ", "Сбито врагов: %d\nЗаработано: %d, сохранено 75%%: %d монет.\nПрокачай самолёт в ангаре и лети снова!" % [kills, earned, got])
 
 
 func quit_to_hangar() -> void:
@@ -483,16 +581,18 @@ func quit_to_hangar() -> void:
 
 func _update_camera(delta: float) -> void:
 	var p = player
-	var b = p.global_basis
-	var offsets = [Vector3(0, 4.5, 17), Vector3(0, 9, 34)]
-	var want = p.global_position + b * offsets[cam_mode]
+	var aim_basis = Basis.from_euler(Vector3(cam_pitch, cam_yaw, 0.0))
+	var aim_dir = aim_basis * Vector3.FORWARD
+	var dist = cam_dist * (1.0 + cam_mode)
+	var want = p.global_position - aim_dir * dist + aim_basis.y * dist * 0.22
 	if not p.alive:
 		want = p.global_position + Vector3(25, 15, 25)
-	cam.global_position = cam.global_position.lerp(want, 1.0 - exp(-7.0 * delta))
-	var look = p.global_position + p.forward() * 40.0 + b.y * 2.0
+	cam.global_position = cam.global_position.lerp(want, 1.0 - exp(-12.0 * delta))
 	if not p.alive:
-		look = p.global_position
-	var up = b.y.lerp(Vector3.UP, 0.6).normalized()
-	if cam.global_position.distance_to(look) > 0.5:
-		cam.look_at(look, up)
-	cam.fov = lerp(cam.fov, 68.0 + clamp(p.speed - 70.0, 0.0, 80.0) * 0.12, 3.0 * delta)
+		cam.look_at(p.global_position, Vector3.UP)
+		return
+	cam.global_basis = aim_basis
+	var cam_fwd = -cam.global_basis.z
+	aim_point = cam.global_position + cam_fwd * (800.0 + dist)
+	aim_point_near = cam.global_position + cam_fwd * (350.0 + dist)
+	cam.fov = lerp(cam.fov, 70.0 + clamp(p.speed - 70.0, 0.0, 80.0) * 0.1, 3.0 * delta)

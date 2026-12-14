@@ -38,6 +38,12 @@ func _screenshot_later(path: String, after: float) -> void:
 	get_tree().quit()
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("fullscreen"):
+		var fs = DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
 func _clear() -> void:
 	get_tree().paused = false
 	if current:

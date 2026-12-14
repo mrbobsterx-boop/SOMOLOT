@@ -28,14 +28,14 @@ func _process(delta: float) -> void:
 
 	var from = global_position
 	var to = from + vel * delta
-	var targets = world.enemies if team == "player" else [world.player]
+	var targets = world.targets_for(team)
 	for t in targets:
 		if not is_instance_valid(t) or not t.alive:
 			continue
 		var extra = 3.0 if kind == "rocket" else 0.6
 		if _seg_dist(from, to, t.global_position) < t.hit_radius + extra:
 			global_position = t.global_position
-			t.take_damage(dmg)
+			t.take_damage(dmg, team)
 			_finish(true)
 			return
 	global_position = to
@@ -60,10 +60,9 @@ func _finish(hit: bool) -> void:
 	if kind == "rocket":
 		world.explode(global_position, 1.4)
 		# Взрывная волна задевает соседей
-		if team == "player":
-			for e in world.enemies.duplicate():
-				if is_instance_valid(e) and e.alive and e.global_position.distance_to(global_position) < 18.0:
-					e.take_damage(dmg * 0.4)
+		for e in world.targets_for(team).duplicate():
+			if is_instance_valid(e) and e.alive and e.global_position.distance_to(global_position) < 18.0:
+				e.take_damage(dmg * 0.4, team)
 	elif hit:
 		world.spark(global_position, team == "player")
 	queue_free()

@@ -27,7 +27,7 @@ func defaults() -> Dictionary:
 		"upgrades": {},
 		"zones": {"z_coast": true},
 		"zone": "z_coast",
-		"invert_pitch": false,
+		"mouse_sens": 1.0,
 		"kills": 0,
 		"wins": 0,
 	}
