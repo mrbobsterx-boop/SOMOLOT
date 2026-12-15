@@ -35,7 +35,9 @@ func _process(delta: float) -> void:
 		var extra = 3.0 if kind == "rocket" else 0.6
 		if _seg_dist(from, to, t.global_position) < t.hit_radius + extra:
 			global_position = t.global_position
-			t.take_damage(dmg, team)
+			t.take_damage(dmg, team, kind)
+			if team == "player":
+				Sfx.play("hit", 0.5, 1.0, 0.1, 0.05)
 			_finish(true)
 			return
 	global_position = to
@@ -62,7 +64,7 @@ func _finish(hit: bool) -> void:
 		# Взрывная волна задевает соседей
 		for e in world.targets_for(team).duplicate():
 			if is_instance_valid(e) and e.alive and e.global_position.distance_to(global_position) < 18.0:
-				e.take_damage(dmg * 0.4, team)
+				e.take_damage(dmg * 0.4, team, kind)
 	elif hit:
 		world.spark(global_position, team == "player")
 	queue_free()

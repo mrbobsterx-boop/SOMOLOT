@@ -30,19 +30,19 @@ func setup(f) -> void:
 	flight = f
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var root = Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = UI.make_theme()
 	add_child(root)
 
 	overlay = Overlay.new()
 	overlay.flight = flight
-	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(overlay)
 
 	vignette = ColorRect.new()
-	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	vignette.color = Color(0.8, 0.05, 0.05, 0.0)
 	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(vignette)
@@ -70,7 +70,7 @@ func setup(f) -> void:
 
 	# Справа снизу: оружие
 	var wp = PanelContainer.new()
-	wp.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	wp.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	wp.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	wp.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	wp.offset_right = -16
@@ -79,11 +79,10 @@ func setup(f) -> void:
 	root.add_child(wp)
 	var wv = VBoxContainer.new()
 	wp.add_child(wv)
-	var names = {"gun": "Пушка", "rockets": "Ракеты", "turret": "Турель (авто)"}
-	for slot in GameData.WEAPON_SLOTS:
-		if not flight.player.weapons.has(slot):
+	for slot in ["gun", "rocket", "turret"]:
+		if not flight.player.has_kind(slot):
 			continue
-		var l = UI.label(names[slot], 17)
+		var l = UI.label("", 17)
 		wv.add_child(l)
 		weapon_labels[slot] = l
 		var b = UI.bar(Color("81b29a"), 1.0, 8)
@@ -92,7 +91,7 @@ func setup(f) -> void:
 
 	# Сверху по центру: волна и монеты
 	var top = VBoxContainer.new()
-	top.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	top.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	top.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	top.offset_top = 14
 	top.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -106,7 +105,7 @@ func setup(f) -> void:
 	top.add_child(coins_label)
 
 	msg_label = UI.label("", 28, Color.WHITE)
-	msg_label.set_anchors_preset(Control.PRESET_CENTER)
+	msg_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	msg_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	msg_label.offset_top = -170
 	msg_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -114,8 +113,8 @@ func setup(f) -> void:
 	msg_label.add_theme_constant_override("outline_size", 6)
 	root.add_child(msg_label)
 
-	var help = UI.label("Мышь — прицел · ЛКМ пушка · ПКМ ракеты · W/S газ · A/D поворот · R перезарядка · M карта · Esc пауза", 12, Color(1, 1, 1, 0.6))
-	help.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	var help = UI.label("Мышь — прицел · ЛКМ пушки · ПКМ ракеты · W/S газ · A/D поворот · R перезарядка · M карта · Esc пауза", 12, Color(1, 1, 1, 0.6))
+	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	help.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	help.offset_top = -30
 	root.add_child(help)
@@ -144,7 +143,7 @@ func setup(f) -> void:
 
 func _menu_panel(root: Control, title: String) -> PanelContainer:
 	var p = PanelContainer.new()
-	p.set_anchors_preset(Control.PRESET_CENTER)
+	p.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
 	p.custom_minimum_size = Vector2(460, 0)
@@ -161,13 +160,13 @@ func _menu_panel(root: Control, title: String) -> PanelContainer:
 func _layout_map() -> void:
 	minimap.big = big_map
 	if big_map:
-		minimap.set_anchors_preset(Control.PRESET_CENTER)
+		minimap.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 		minimap.offset_left = -330
 		minimap.offset_right = 330
 		minimap.offset_top = -330
 		minimap.offset_bottom = 330
 	else:
-		minimap.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		minimap.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 		minimap.offset_left = 16
 		minimap.offset_right = 256
 		minimap.offset_top = -256
@@ -192,20 +191,38 @@ func _process(delta: float) -> void:
 		extra = "\nНИЗКО! Набери высоту"
 	flight_text.text = "Скорость %d км/ч   Высота %d м%s" % [p.speed * 3.6, p.global_position.y, extra]
 
+	# Оружие одного вида складываем: «Пушки x3: 120 / 180, запас 900»
 	for slot in weapon_labels:
-		var w = p.weapons[slot]
 		var l: Label = weapon_labels[slot]
 		var b: ProgressBar = weapon_bars[slot]
-		var base = {"gun": "Пушка", "rockets": "Ракеты", "turret": "Турель"}[slot]
-		if w["reloading"]:
-			l.text = "%s: ПЕРЕЗАРЯДКА  (запас %d)" % [base, w["reserve"]]
+		var mag = 0
+		var mag_max = 0
+		var reserve = 0
+		var n = 0
+		var reloading = false
+		var reload_k = 1.0
+		for w in p.weapons:
+			if w["kind"] != slot:
+				continue
+			n += 1
+			mag += int(w["mag"])
+			mag_max += int(w["cfg"]["mag"])
+			reserve += int(w["reserve"])
+			if w["reloading"]:
+				reloading = true
+				reload_k = min(reload_k, 1.0 - w["reload_t"] / w["cfg"]["reload"])
+		var base = {"gun": "Пушки", "rocket": "Ракеты", "turret": "Турели (авто)"}[slot]
+		if n > 1:
+			base += " x%d" % n
+		if reloading and mag == 0:
+			l.text = "%s: ПЕРЕЗАРЯДКА  (запас %d)" % [base, reserve]
 			l.add_theme_color_override("font_color", UI.ACCENT)
-			b.value = 1.0 - w["reload_t"] / w["cfg"]["reload"]
+			b.value = reload_k
 		else:
-			l.text = "%s: %d / %d   запас %d" % [base, w["mag"], w["cfg"]["mag"], w["reserve"]]
-			var empty = w["mag"] <= 0 and w["reserve"] <= 0
+			l.text = "%s: %d / %d   запас %d" % [base, mag, mag_max, reserve]
+			var empty = mag <= 0 and reserve <= 0
 			l.add_theme_color_override("font_color", Color("e05a4f") if empty else UI.TEXT)
-			b.value = float(w["mag"]) / float(w["cfg"]["mag"])
+			b.value = float(mag) / float(max(1, mag_max))
 
 	wave_label.text = flight.status_text()
 	coins_label.text = "Монеты за вылет: %d   Сбито: %d" % [flight.earned, flight.kills]
@@ -289,8 +306,10 @@ class Overlay extends Control:
 			if not cam.is_position_behind(nose):
 				draw_arc(cam.unproject_position(nose), 7, 0, TAU, 16, Color(0.6, 1.0, 0.7, 0.8), 2.0)
 		var gun_speed = 420.0
-		if p.weapons.has("gun"):
-			gun_speed = p.weapons["gun"]["cfg"]["speed"]
+		for w in p.weapons:
+			if w["kind"] == "gun":
+				gun_speed = w["cfg"]["speed"]
+				break
 		for e in flight.enemies:
 			if not is_instance_valid(e) or not e.alive:
 				continue

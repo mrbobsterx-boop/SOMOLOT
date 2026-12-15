@@ -26,6 +26,9 @@ var turret_cd = 0.0
 var evade_t = 0.0
 var evade_dir = Vector3.ZERO
 var flash_t = 0.0
+var falling = false
+var fall_spin = 3.0
+var fall_t = 0.0
 
 
 func setup(w, id: String, pos: Vector3, diff_mult: float, bot_team: String = "enemy") -> void:
@@ -77,6 +80,9 @@ func _pick_target() -> void:
 
 
 func _process(delta: float) -> void:
+	if falling:
+		_fall(delta)
+		return
 	if not alive:
 		return
 	retarget_t -= delta
@@ -134,7 +140,9 @@ func _process(delta: float) -> void:
 	PlaneBuilder.spin_props(model, 40.0, delta)
 
 	if world.terrain_hit(global_position, 0.5):
-		die("")
+		alive = false
+		world.on_bot_killed(self, "", "crash")
+		_explode_and_free()
 		return
 
 	# Стрельба очередями, если цель в прицеле
@@ -171,25 +179,47 @@ func _shoot(fwd: Vector3) -> void:
 	var pos = model.global_transform * m
 	var dir = _spread(fwd, 0.02)
 	world.spawn_bullet(pos, dir * 400.0 + velocity, cfg["dmg"] * dmg_mult, team, false)
+	Sfx.play_at("gun", pos, 0.35, 0.06)
 
 
 func _spread(dir: Vector3, amount: float) -> Vector3:
 	return (dir + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * amount).normalized()
 
 
-func take_damage(d: float, from_team: String = "") -> void:
+func take_damage(d: float, from_team: String = "", kind: String = "bullet") -> void:
 	if not alive:
 		return
 	hp -= d
 	flash_t = 0.15
 	if hp <= 0.0:
-		die(from_team)
+		die(from_team, kind)
 
 
-func die(by_team: String) -> void:
+## Сбит: сразу засчитываем, а самолёт ещё дымит, крутится и падает до удара о воду.
+func die(by_team: String, kind: String = "bullet") -> void:
 	if not alive:
 		return
 	alive = false
-	world.explode(global_position, 2.2)
-	world.on_bot_killed(self, by_team)
+	falling = true
+	fall_spin = randf_range(2.5, 5.0) * (1.0 if randf() < 0.5 else -1.0)
+	add_child(world.make_smoke(false))
+	world.explode(global_position, 1.0)
+	world.on_bot_killed(self, by_team, kind)
+
+
+func _fall(delta: float) -> void:
+	fall_t += delta
+	info["body"].rotation.z += fall_spin * delta
+	if forward().y > -0.8:
+		rotate(global_basis.x, -0.8 * delta)
+	speed = min(speed + 15.0 * delta, 170.0)
+	velocity = forward() * speed + Vector3.DOWN * 14.0
+	global_position += velocity * delta
+	if world.terrain_hit(global_position, 0.5) or global_position.y < 1.5 or fall_t > 15.0:
+		_explode_and_free()
+
+
+func _explode_and_free() -> void:
+	falling = false
+	world.explode(global_position, 2.4)
 	queue_free()

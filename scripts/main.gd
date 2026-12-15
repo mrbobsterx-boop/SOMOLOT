@@ -47,6 +47,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _clear() -> void:
 	get_tree().paused = false
 	if current:
+		remove_child(current)
 		current.queue_free()
 		current = null
 

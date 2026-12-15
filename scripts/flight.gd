@@ -44,6 +44,13 @@ var earned = 0
 var kills = 0
 var done = false
 var diff_mult = 1.0
+var extra_enemies = 0
+## Кинокамера «суперудара»
+var killcam_t = 0.0
+var killcam_target = null
+var killcam_angle = 0.0
+var killcam_cd = 0.0
+var last_kill_time = -100.0
 
 var bullet_mesh: BoxMesh
 var bullet_big_mesh: BoxMesh
@@ -55,7 +62,10 @@ var spark_mat: StandardMaterial3D
 func _ready() -> void:
 	zone = Save.zone()
 	stats = Save.compute_stats()
-	diff_mult = 1.0 + (int(zone["diff"]) - 1) * 0.25
+	# Сложность: зона + сила твоего самолёта (прокачался — враги злее)
+	var power = float(stats.get("power", 1.0))
+	diff_mult = (1.0 + (int(zone["diff"]) - 1) * 0.25) * clamp(0.9 + (power - 1.0) * 0.45, 0.9, 2.4)
+	extra_enemies = int(clamp((power - 1.2) * 2.0, 0.0, 3.0))
 	_make_shared_resources()
 	_build_environment()
 	_build_water()
@@ -87,10 +97,13 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	for i in int(zone["allies"]):
 		_spawn_ally(true)
+	Sfx.music("music_flight")
 
 
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Engine.time_scale = 1.0
+	Sfx.engine("")
 
 
 func _make_shared_resources() -> void:
@@ -396,6 +409,38 @@ func _smoke_trail() -> CPUParticles3D:
 	return p
 
 
+## Дым и огонь за подбитым самолётом.
+func make_smoke(big: bool) -> CPUParticles3D:
+	var p = CPUParticles3D.new()
+	p.amount = 90 if big else 60
+	p.lifetime = 2.2
+	p.local_coords = false
+	var m = SphereMesh.new()
+	m.radius = 1.0
+	m.height = 2.0
+	m.radial_segments = 6
+	m.rings = 3
+	var pm = StandardMaterial3D.new()
+	pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pm.vertex_color_use_as_albedo = true
+	pm.roughness = 1.0
+	m.material = pm
+	p.mesh = m
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 30.0
+	p.initial_velocity_min = 2.0
+	p.initial_velocity_max = 6.0
+	p.gravity = Vector3(0, 3, 0)
+	p.scale_amount_min = 1.2
+	p.scale_amount_max = 3.5
+	var g = Gradient.new()
+	g.set_color(0, Color(1.0, 0.55, 0.15, 1.0))
+	g.set_color(1, Color(0.08, 0.08, 0.08, 0.0))
+	g.add_point(0.15, Color(0.25, 0.22, 0.2, 0.9))
+	p.color_ramp = g
+	return p
+
+
 func explode(pos: Vector3, size: float) -> void:
 	var e = ExplosionScript.new()
 	add_child(e)
@@ -431,6 +476,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	var real_delta = delta / max(Engine.time_scale, 0.01)
+	killcam_cd -= real_delta
+	if killcam_t > 0.0:
+		killcam_t -= real_delta
+		if killcam_t <= 0.0 or done:
+			killcam_t = 0.0
+			Engine.time_scale = 1.0
 	# Прицел: правый стик геймпада и A/D тоже крутят камеру
 	var look = Vector2(Input.get_axis("look_left", "look_right"), Input.get_axis("look_up", "look_down"))
 	var turn = Input.get_axis("turn_left", "turn_right")
@@ -444,7 +496,7 @@ func _process(delta: float) -> void:
 		return
 	# Враги появляются случайно, пока их меньше лимита зоны
 	spawn_t -= delta
-	if spawn_t <= 0.0 and enemies.size() < int(zone["max_enemies"]):
+	if spawn_t <= 0.0 and enemies.size() < int(zone["max_enemies"]) + extra_enemies:
 		_spawn_enemy()
 		spawn_t = randf_range(2.0, 6.0) if enemies.size() > 1 else 1.0
 	ally_t -= delta
@@ -503,7 +555,7 @@ func _spawn_ally(at_start: bool) -> void:
 	allies.append(a)
 
 
-func on_bot_killed(bot, by_team: String) -> void:
+func on_bot_killed(bot, by_team: String, kind: String = "bullet") -> void:
 	if bot.team == "ally":
 		allies.erase(bot)
 		if not done:
@@ -516,18 +568,51 @@ func on_bot_killed(bot, by_team: String) -> void:
 		return
 	kills += 1
 	var reward = int(bot.cfg["reward"] * float(zone["reward"]))
-	earned += reward
-	hud.message("%s сбит! +%d монет" % [bot.cfg["name"], reward], 1.6)
+	# Суперудар: ракетой, издалека, двойное сбитие или сбит ас/штурмовик
+	var now = Time.get_ticks_msec() / 1000.0
+	var dist = bot.global_position.distance_to(player.global_position)
+	var reason = ""
+	if kind == "rocket":
+		reason = "РАКЕТОЙ"
+	elif dist > 450.0:
+		reason = "ИЗДАЛЕКА (%d м)" % dist
+	elif now - last_kill_time < 4.0:
+		reason = "ДВОЙНОЕ СБИТИЕ"
+	elif bot.type_id in ["ace", "gunship"]:
+		reason = "ГРОЗНЫЙ ВРАГ"
+	last_kill_time = now
+	if reason != "" and killcam_cd <= 0.0:
+		var bonus = int(reward * 0.5)
+		earned += reward + bonus
+		hud.message("СУПЕРУДАР %s! +%d (+%d бонус)" % [reason, reward, bonus], 2.5)
+		_start_killcam(bot)
+	else:
+		earned += reward
+		hud.message("%s сбит! +%d монет" % [bot.cfg["name"], reward], 1.6)
 	var goal = int(zone["goal"])
 	if goal > 0 and kills >= goal and not goal_done:
 		goal_done = true
-		var bonus = int(500 * float(zone["reward"]))
-		earned += bonus
+		var zbonus = int(500 * float(zone["reward"]))
+		earned += zbonus
 		for z in GameData.ZONES:
 			if z["unlock"] == zone["id"] and not Save.data["zones"].has(z["id"]):
 				Save.data["zones"][z["id"]] = true
 				Save.save_game()
-				hud.message("Открыта новая зона: %s! Бонус +%d" % [z["name"], bonus], 4.0)
+				hud.message("Открыта новая зона: %s! Бонус +%d" % [z["name"], zbonus], 4.0)
+
+
+## Замедление времени и красивая камера вокруг сбитого врага.
+func _start_killcam(bot) -> void:
+	killcam_t = 2.0
+	killcam_cd = 9.0
+	killcam_target = bot
+	killcam_angle = randf() * TAU
+	Engine.time_scale = 0.3
+	Sfx.play("slowmo", 1.0)
+
+
+func on_player_hit_down() -> void:
+	locked = null
 
 
 ## Захват цели: враг ближе всего к центру прицела.
@@ -552,6 +637,8 @@ func _update_lock(delta: float) -> void:
 			best = e
 	if best != locked:
 		lock_t = 0.0
+		if best != null:
+			Sfx.play("lock", 0.6)
 	locked = best
 	if locked != null:
 		lock_t += delta
@@ -561,6 +648,8 @@ func on_player_dead() -> void:
 	if done:
 		return
 	done = true
+	Engine.time_scale = 1.0
+	killcam_t = 0.0
 	var got = int(earned * 0.75)
 	Save.add_coins(got)
 	Save.data["kills"] = int(Save.data.get("kills", 0)) + kills
@@ -581,6 +670,20 @@ func quit_to_hangar() -> void:
 
 func _update_camera(delta: float) -> void:
 	var p = player
+	if killcam_t > 0.0 and killcam_target != null and is_instance_valid(killcam_target):
+		var real_delta = delta / max(Engine.time_scale, 0.01)
+		killcam_angle += real_delta * 0.9
+		var tp = killcam_target.global_position
+		var off = Vector3(cos(killcam_angle) * 26.0, 9.0, sin(killcam_angle) * 26.0)
+		cam.global_position = cam.global_position.lerp(tp + off, 1.0 - exp(-10.0 * real_delta))
+		cam.look_at(tp, Vector3.UP)
+		cam.fov = lerp(cam.fov, 55.0, 4.0 * real_delta)
+		return
+	if p.falling:
+		var fwant = p.global_position - p.forward() * 22.0 + Vector3.UP * 8.0
+		cam.global_position = cam.global_position.lerp(fwant, 1.0 - exp(-6.0 * delta))
+		cam.look_at(p.global_position, Vector3.UP)
+		return
 	var aim_basis = Basis.from_euler(Vector3(cam_pitch, cam_yaw, 0.0))
 	var aim_dir = aim_basis * Vector3.FORWARD
 	var dist = cam_dist * (1.0 + cam_mode)

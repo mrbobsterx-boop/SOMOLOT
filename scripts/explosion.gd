@@ -14,6 +14,7 @@ var light: OmniLight3D
 
 func setup(s: float) -> void:
 	size = s
+	Sfx.play_at("explosion", global_position, clamp(0.4 + s * 0.2, 0.3, 1.0))
 	fire_mat = StandardMaterial3D.new()
 	fire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fire_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
